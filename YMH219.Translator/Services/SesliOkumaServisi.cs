@@ -5,22 +5,17 @@ namespace YMH219.Translator.Services;
 
 /// <summary>
 /// Çevrilen metni Windows Speech Synthesis (TTS) altyapısı ile asenkron olarak sesli okur.
+/// Ses aygıtı veya SAPI bileşeni olmayan sistemlerde uygulamanın çökmesini önlemek için güvenli başlatma kullanır.
 /// </summary>
 public sealed class SesliOkumaServisi : IDisposable
 {
-    private readonly SpeechSynthesizer _sentezleyici;
+    private SpeechSynthesizer? _sentezleyici;
+    private bool _baslatmaDenendi;
     private bool _disposed;
 
-    public bool OkuyorMu => _sentezleyici.State == SynthesizerState.Speaking;
+    public bool OkuyorMu => _sentezleyici?.State == SynthesizerState.Speaking;
 
     public event EventHandler? OkumaTamamlandi;
-
-    public SesliOkumaServisi()
-    {
-        _sentezleyici = new SpeechSynthesizer();
-        _sentezleyici.SetOutputToDefaultAudioDevice();
-        _sentezleyici.SpeakCompleted += (_, _) => OkumaTamamlandi?.Invoke(this, EventArgs.Empty);
-    }
 
     /// <summary>
     /// Verilen metni hedef dilin ses paketini seçmeye çalışarak seslendirir.
@@ -34,10 +29,16 @@ public sealed class SesliOkumaServisi : IDisposable
             return false;
         }
 
+        if (!SentezleyiciHazirla(out string baslatmaHatasi))
+        {
+            bilgiMesaji = baslatmaHatasi;
+            return false;
+        }
+
         Durdur();
 
         string secilenSes = UygunSesiSec(kulturKodu);
-        _sentezleyici.SpeakAsync(metin);
+        _sentezleyici!.SpeakAsync(metin);
 
         bilgiMesaji = string.IsNullOrEmpty(secilenSes)
             ? "Varsayılan sistem sesi ile okunuyor..."
@@ -47,14 +48,50 @@ public sealed class SesliOkumaServisi : IDisposable
 
     public void Durdur()
     {
-        if (_sentezleyici.State == SynthesizerState.Speaking)
+        if (_sentezleyici?.State == SynthesizerState.Speaking)
         {
             _sentezleyici.SpeakAsyncCancelAll();
         }
     }
 
+    private bool SentezleyiciHazirla(out string hataMesaji)
+    {
+        if (_sentezleyici is not null)
+        {
+            hataMesaji = string.Empty;
+            return true;
+        }
+
+        if (_baslatmaDenendi)
+        {
+            hataMesaji = "Bu bilgisayarda Windows sesli okuma (TTS) altyapısı kullanılamıyor.";
+            return false;
+        }
+
+        _baslatmaDenendi = true;
+        try
+        {
+            var sentezleyici = new SpeechSynthesizer();
+            sentezleyici.SetOutputToDefaultAudioDevice();
+            sentezleyici.SpeakCompleted += (_, _) => OkumaTamamlandi?.Invoke(this, EventArgs.Empty);
+            _sentezleyici = sentezleyici;
+            hataMesaji = string.Empty;
+            return true;
+        }
+        catch
+        {
+            hataMesaji = "Bu bilgisayarda ses çıkışı veya Windows TTS servisi başlatılamadı.";
+            return false;
+        }
+    }
+
     private string UygunSesiSec(string kulturKodu)
     {
+        if (_sentezleyici is null)
+        {
+            return string.Empty;
+        }
+
         try
         {
             CultureInfo hedefKultur = CultureInfo.GetCultureInfo(kulturKodu);
@@ -91,7 +128,7 @@ public sealed class SesliOkumaServisi : IDisposable
         }
 
         Durdur();
-        _sentezleyici.Dispose();
+        _sentezleyici?.Dispose();
         _disposed = true;
     }
 }

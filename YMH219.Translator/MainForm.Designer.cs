@@ -1,3 +1,5 @@
+#nullable enable
+
 namespace YMH219.Translator;
 
 partial class MainForm

@@ -8,17 +8,22 @@ public partial class MainForm : Form
 {
     private readonly ICeviriServisi _ceviriServisi;
     private readonly GecmisServisi _gecmisServisi;
+    private readonly SesliOkumaServisi _sesliOkumaServisi;
     private CancellationTokenSource? _aktifCeviriIptal;
 
     public MainForm()
-        : this(new CeviriServisi(), new GecmisServisi())
+        : this(new CeviriServisi(), new GecmisServisi(), new SesliOkumaServisi())
     {
     }
 
-    public MainForm(ICeviriServisi ceviriServisi, GecmisServisi gecmisServisi)
+    public MainForm(
+        ICeviriServisi ceviriServisi,
+        GecmisServisi gecmisServisi,
+        SesliOkumaServisi sesliOkumaServisi)
     {
         _ceviriServisi = ceviriServisi ?? throw new ArgumentNullException(nameof(ceviriServisi));
         _gecmisServisi = gecmisServisi ?? throw new ArgumentNullException(nameof(gecmisServisi));
+        _sesliOkumaServisi = sesliOkumaServisi ?? throw new ArgumentNullException(nameof(sesliOkumaServisi));
         InitializeComponent();
         DilleriYukle();
         HizliDilMenusunuOlustur();
@@ -104,6 +109,54 @@ public partial class MainForm : Form
             }
         };
 
+        btnYapistir.Click += (_, _) =>
+        {
+            if (Clipboard.ContainsText())
+            {
+                string pano = Clipboard.GetText();
+                txtKaynakMetin.Text = pano.Length > CeviriIstegi.MaksimumKarakter
+                    ? pano[..CeviriIstegi.MaksimumKarakter]
+                    : pano;
+                DurumGuncelle("Panodan metin yapıştırıldı.");
+            }
+        };
+
+        btnKopyala.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(txtHedefMetin.Text))
+            {
+                Clipboard.SetText(txtHedefMetin.Text);
+                DurumGuncelle("Çeviri sonucu panoya kopyalandı.");
+            }
+        };
+
+        btnSesliOku.Click += (_, _) => CeviriyiSesliOku();
+        btnSesiDurdur.Click += (_, _) =>
+        {
+            _sesliOkumaServisi.Durdur();
+            btnSesiDurdur.Enabled = false;
+            DurumGuncelle("Sesli okuma durduruldu.");
+        };
+
+        _sesliOkumaServisi.OkumaTamamlandi += (_, _) =>
+        {
+            if (IsDisposed || !IsHandleCreated)
+            {
+                return;
+            }
+
+            BeginInvoke(() =>
+            {
+                btnSesiDurdur.Enabled = false;
+                string mevcutDurum = lblDurum.Text ?? string.Empty;
+                if (mevcutDurum.StartsWith("Sesli okunuyor", StringComparison.OrdinalIgnoreCase) ||
+                    mevcutDurum.StartsWith("Varsayılan sistem sesi", StringComparison.OrdinalIgnoreCase))
+                {
+                    DurumGuncelle("Sesli okuma tamamlandı.");
+                }
+            });
+        };
+
         mnuCikis.Click += (_, _) => Close();
         mnuDisaAktarTxt.Click += async (_, _) => await GecmisiDisaAktarAsync(".txt");
         mnuDisaAktarJson.Click += async (_, _) => await GecmisiDisaAktarAsync(".json");
@@ -112,7 +165,11 @@ public partial class MainForm : Form
         btnGecmisSil.Click += (_, _) => SeciliGecmisiSil();
         txtGecmisAra.TextChanged += (_, _) => GecmisiYenile();
         dgvGecmis.CellDoubleClick += (_, _) => SeciliGecmisiYukle();
-        FormClosing += (_, _) => _aktifCeviriIptal?.Cancel();
+        FormClosing += (_, _) =>
+        {
+            _aktifCeviriIptal?.Cancel();
+            _sesliOkumaServisi.Durdur();
+        };
     }
 
     private async Task CeviriBaslatAsync()
@@ -350,6 +407,27 @@ public partial class MainForm : Form
         {
             MessageBox.Show(this, $"Dosya kaydedilirken hata oluştu:\n{ex.Message}", "Kayıt Hatası",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void CeviriyiSesliOku()
+    {
+        string metin = txtHedefMetin.Text.Trim();
+        if (string.IsNullOrWhiteSpace(metin))
+        {
+            DurumGuncelle("Seslendirilecek çeviri metni bulunmuyor.", hataMi: true);
+            return;
+        }
+
+        string kulturKodu = cmbHedefDil.SelectedItem is DilSecenegi hedef ? hedef.KulturKodu : "en-US";
+        if (_sesliOkumaServisi.SesliOku(metin, kulturKodu, out string bilgiMesaji))
+        {
+            btnSesiDurdur.Enabled = true;
+            DurumGuncelle(bilgiMesaji);
+        }
+        else
+        {
+            DurumGuncelle(bilgiMesaji, hataMi: true);
         }
     }
 
