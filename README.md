@@ -119,5 +119,5 @@ YMH219-Translator.sln
 ## Öğrenci Bilgileri
 
 - **Adı Soyadı:** Kerem Küçük
-- **Öğrenci Numarası:** *(Teslim öncesinde güncelleyiniz)*
+- **Öğrenci Numarası:** *(250541097)*
 - **Ders:** Nesne Tabanlı Programlama (YMH 219)
