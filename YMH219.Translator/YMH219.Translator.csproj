@@ -10,4 +10,8 @@
     <AssemblyName>YMH219.Translator</AssemblyName>
   </PropertyGroup>
 
+  <ItemGroup>
+    <PackageReference Include="System.Speech" Version="9.0.0" />
+  </ItemGroup>
+
 </Project>
