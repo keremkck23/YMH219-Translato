@@ -7,20 +7,24 @@ namespace YMH219.Translator;
 public partial class MainForm : Form
 {
     private readonly ICeviriServisi _ceviriServisi;
+    private readonly GecmisServisi _gecmisServisi;
     private CancellationTokenSource? _aktifCeviriIptal;
 
     public MainForm()
-        : this(new CeviriServisi())
+        : this(new CeviriServisi(), new GecmisServisi())
     {
     }
 
-    public MainForm(ICeviriServisi ceviriServisi)
+    public MainForm(ICeviriServisi ceviriServisi, GecmisServisi gecmisServisi)
     {
         _ceviriServisi = ceviriServisi ?? throw new ArgumentNullException(nameof(ceviriServisi));
+        _gecmisServisi = gecmisServisi ?? throw new ArgumentNullException(nameof(gecmisServisi));
         InitializeComponent();
         DilleriYukle();
         HizliDilMenusunuOlustur();
+        GecmisTablosunuHazirla();
         OlaylariBagla();
+        GecmisiYenile();
     }
 
     private void DilleriYukle()
@@ -101,6 +105,13 @@ public partial class MainForm : Form
         };
 
         mnuCikis.Click += (_, _) => Close();
+        mnuDisaAktarTxt.Click += async (_, _) => await GecmisiDisaAktarAsync(".txt");
+        mnuDisaAktarJson.Click += async (_, _) => await GecmisiDisaAktarAsync(".json");
+        mnuGecmisiTemizle.Click += (_, _) => TumGecmisiTemizle();
+        btnGecmisDisaAktar.Click += async (_, _) => await GecmisiDisaAktarAsync(".txt");
+        btnGecmisSil.Click += (_, _) => SeciliGecmisiSil();
+        txtGecmisAra.TextChanged += (_, _) => GecmisiYenile();
+        dgvGecmis.CellDoubleClick += (_, _) => SeciliGecmisiYukle();
         FormClosing += (_, _) => _aktifCeviriIptal?.Cancel();
     }
 
@@ -139,6 +150,8 @@ public partial class MainForm : Form
             lblEslesmePuani.Text = yuzde > 0 ? $"Güven / Eşleşme: %{yuzde}" : string.Empty;
 
             AlternatifleriGoster(sonuc.Alternatifler);
+            _gecmisServisi.Ekle(sonuc);
+            GecmisiYenile();
 
             DurumGuncelle($"Çeviri tamamlandı ({kaynakDil.Kod.ToUpperInvariant()} → {hedefDil.Kod.ToUpperInvariant()}).");
             lblSure.Text = $"Süre: {sonuc.SureMs} ms | {_ceviriServisi.ServisAdi}";
@@ -202,6 +215,141 @@ public partial class MainForm : Form
         foreach (AlternatifCeviri alt in alternatifler)
         {
             lstAlternatifler.Items.Add(alt);
+        }
+    }
+
+    private void GecmisTablosunuHazirla()
+    {
+        dgvGecmis.AutoGenerateColumns = false;
+        dgvGecmis.Columns.Clear();
+
+        dgvGecmis.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "colTarih",
+            HeaderText = "Tarih",
+            DataPropertyName = nameof(CeviriGecmisiKaydi.Tarih),
+            FillWeight = 20,
+            DefaultCellStyle = new DataGridViewCellStyle { Format = "dd.MM.yyyy HH:mm" }
+        });
+
+        dgvGecmis.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "colDilCifti",
+            HeaderText = "Diller",
+            DataPropertyName = nameof(CeviriGecmisiKaydi.DilCifti),
+            FillWeight = 16
+        });
+
+        dgvGecmis.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "colKaynak",
+            HeaderText = "Kaynak Metin",
+            DataPropertyName = nameof(CeviriGecmisiKaydi.KaynakMetin),
+            FillWeight = 32
+        });
+
+        dgvGecmis.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            Name = "colCeviri",
+            HeaderText = "Çeviri",
+            DataPropertyName = nameof(CeviriGecmisiKaydi.CevrilenMetin),
+            FillWeight = 32
+        });
+    }
+
+    private void GecmisiYenile()
+    {
+        IReadOnlyList<CeviriGecmisiKaydi> liste = _gecmisServisi.Ara(txtGecmisAra.Text);
+        dgvGecmis.DataSource = null;
+        dgvGecmis.DataSource = liste.ToList();
+        grpGecmis.Text = $"Çeviri Geçmişi ({_gecmisServisi.Kayitlar.Count} kayıt)";
+    }
+
+    private void SeciliGecmisiYukle()
+    {
+        if (dgvGecmis.CurrentRow?.DataBoundItem is not CeviriGecmisiKaydi kayit)
+        {
+            return;
+        }
+
+        DilSec(cmbKaynakDil, kayit.KaynakDilKodu);
+        DilSec(cmbHedefDil, kayit.HedefDilKodu);
+        txtKaynakMetin.Text = kayit.KaynakMetin;
+        txtHedefMetin.Text = kayit.CevrilenMetin;
+        lstAlternatifler.Items.Clear();
+        lblEslesmePuani.Text = "Geçmişten yüklendi";
+        DurumGuncelle("Seçilen çeviri kaydı ekrana yüklendi.");
+    }
+
+    private void SeciliGecmisiSil()
+    {
+        if (dgvGecmis.CurrentRow?.DataBoundItem is not CeviriGecmisiKaydi kayit)
+        {
+            MessageBox.Show(this, "Lütfen silmek istediğiniz geçmiş kaydını seçiniz.", "Bilgi",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        if (_gecmisServisi.Sil(kayit.Id))
+        {
+            GecmisiYenile();
+            DurumGuncelle("Seçilen kayıt geçmişten silindi.");
+        }
+    }
+
+    private void TumGecmisiTemizle()
+    {
+        if (_gecmisServisi.Kayitlar.Count == 0)
+        {
+            return;
+        }
+
+        DialogResult onay = MessageBox.Show(
+            this,
+            "Tüm çeviri geçmişini kalıcı olarak silmek istediğinize emin misiniz?",
+            "Geçmişi Temizle",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+
+        if (onay == DialogResult.Yes)
+        {
+            _gecmisServisi.Temizle();
+            GecmisiYenile();
+            DurumGuncelle("Çeviri geçmişi temizlendi.");
+        }
+    }
+
+    private async Task GecmisiDisaAktarAsync(string varsayilanUzanti)
+    {
+        if (_gecmisServisi.Kayitlar.Count == 0)
+        {
+            MessageBox.Show(this, "Dışa aktarılacak çeviri kaydı bulunmuyor.", "Bilgi",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Çeviri Geçmişini Kaydet",
+            Filter = "Metin Dosyası (*.txt)|*.txt|JSON Dosyası (*.json)|*.json",
+            FilterIndex = varsayilanUzanti == ".json" ? 2 : 1,
+            FileName = $"ceviri-gecmisi-{DateTime.Now:yyyyMMdd-HHmm}{varsayilanUzanti}"
+        };
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+
+        try
+        {
+            await _gecmisServisi.DisaAktarAsync(dialog.FileName);
+            DurumGuncelle($"Geçmiş başarıyla kaydedildi: {Path.GetFileName(dialog.FileName)}");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Dosya kaydedilirken hata oluştu:\n{ex.Message}", "Kayıt Hatası",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
