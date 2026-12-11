@@ -19,6 +19,7 @@ public partial class MainForm : Form
         _ceviriServisi = ceviriServisi ?? throw new ArgumentNullException(nameof(ceviriServisi));
         InitializeComponent();
         DilleriYukle();
+        HizliDilMenusunuOlustur();
         OlaylariBagla();
     }
 
@@ -31,11 +32,56 @@ public partial class MainForm : Form
         DilSec(cmbHedefDil, "en");
     }
 
+    private void HizliDilMenusunuOlustur()
+    {
+        mnuHizliDiller.DropDownItems.Clear();
+
+        foreach ((string etiket, string kaynakKod, string hedefKod) in DilKatalogu.HizliCiftler)
+        {
+            var oge = new ToolStripMenuItem(etiket);
+            oge.Click += (_, _) =>
+            {
+                DilSec(cmbKaynakDil, kaynakKod);
+                DilSec(cmbHedefDil, hedefKod);
+                DurumGuncelle($"Hızlı dil çifti seçildi: {etiket}");
+            };
+            mnuHizliDiller.DropDownItems.Add(oge);
+        }
+    }
+
     private void OlaylariBagla()
     {
         btnCevir.Click += async (_, _) => await CeviriBaslatAsync();
         btnIptal.Click += (_, _) => _aktifCeviriIptal?.Cancel();
+        btnDilDegistir.Click += (_, _) => DilleriDegistir();
         txtKaynakMetin.TextChanged += (_, _) => KarakterSayaciniGuncelle();
+        lstAlternatifler.DoubleClick += (_, _) =>
+        {
+            if (lstAlternatifler.SelectedItem is AlternatifCeviri secili)
+            {
+                txtHedefMetin.Text = secili.Metin;
+                DurumGuncelle("Seçilen sözlük alternatifi hedef alana aktarıldı.");
+            }
+        };
+
+        mnuApiBilgisi.Click += (_, _) => MessageBox.Show(
+            this,
+            $"Aktif Çeviri Servisi: {_ceviriServisi.ServisAdi}\n" +
+            "Uç Nokta: https://api.mymemory.translated.net/get\n" +
+            "Özellik: Ücretsizdir ve API anahtarı gerektirmez.\n" +
+            "Sınır: İstek başına 500 karakter, günlük anonim kullanım kotası uygulanır.",
+            "API Bilgisi",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
+
+        mnuHakkinda.Click += (_, _) => MessageBox.Show(
+            this,
+            "YMH 219 — Nesne Tabanlı Programlama\n" +
+            "Çok Dilli Sözlük ve Çeviri Uygulaması (API)\n\n" +
+            "HttpClient, async/await ve System.Text.Json kullanılarak .NET Windows Forms ile geliştirilmiştir.",
+            "Hakkında",
+            MessageBoxButtons.OK,
+            MessageBoxIcon.Information);
         btnTemizle.Click += (_, _) =>
         {
             txtKaynakMetin.Clear();
@@ -92,6 +138,8 @@ public partial class MainForm : Form
             int yuzde = (int)Math.Round(Math.Clamp(sonuc.EslesmePuani, 0.0, 1.0) * 100);
             lblEslesmePuani.Text = yuzde > 0 ? $"Güven / Eşleşme: %{yuzde}" : string.Empty;
 
+            AlternatifleriGoster(sonuc.Alternatifler);
+
             DurumGuncelle($"Çeviri tamamlandı ({kaynakDil.Kod.ToUpperInvariant()} → {hedefDil.Kod.ToUpperInvariant()}).");
             lblSure.Text = $"Süre: {sonuc.SureMs} ms | {_ceviriServisi.ServisAdi}";
         }
@@ -114,6 +162,46 @@ public partial class MainForm : Form
         finally
         {
             YukleniyorDurumunuAyarla(false);
+        }
+    }
+
+    private void DilleriDegistir()
+    {
+        if (cmbKaynakDil.SelectedItem is not DilSecenegi kaynak ||
+            cmbHedefDil.SelectedItem is not DilSecenegi hedef)
+        {
+            return;
+        }
+
+        DilSec(cmbKaynakDil, hedef.Kod);
+        DilSec(cmbHedefDil, kaynak.Kod);
+
+        if (!string.IsNullOrWhiteSpace(txtHedefMetin.Text))
+        {
+            string oncekiHedef = txtHedefMetin.Text;
+            txtKaynakMetin.Text = oncekiHedef.Length > CeviriIstegi.MaksimumKarakter
+                ? oncekiHedef[..CeviriIstegi.MaksimumKarakter]
+                : oncekiHedef;
+            txtHedefMetin.Clear();
+            lstAlternatifler.Items.Clear();
+            lblEslesmePuani.Text = string.Empty;
+        }
+
+        DurumGuncelle($"Diller değiştirildi ({hedef.Ad} → {kaynak.Ad}).");
+    }
+
+    private void AlternatifleriGoster(IReadOnlyList<AlternatifCeviri> alternatifler)
+    {
+        lstAlternatifler.Items.Clear();
+        if (alternatifler.Count == 0)
+        {
+            lstAlternatifler.Items.Add("Bu metin için ek sözlük önerisi bulunamadı.");
+            return;
+        }
+
+        foreach (AlternatifCeviri alt in alternatifler)
+        {
+            lstAlternatifler.Items.Add(alt);
         }
     }
 
